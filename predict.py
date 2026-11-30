@@ -35,6 +35,10 @@ class Predictor:
         # weights_only=True: 가중치와 기본 자료형만 읽어서 안전하게 불러온다
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
         self.classes: list[str] = ckpt["classes"]
+        # Grad-CAM이 모델 종류와 입력 크기를 알아야 해서 함께 기억해 둔다
+        self.model_name: str = ckpt["model"]
+        self.img_size: int = ckpt["img_size"]
+        self.resize: int = ckpt["resize"]
         self.device = device or get_device()
         # pretrained=False: 학습된 가중치로 바로 덮어쓰므로 ImageNet 가중치를 받을 필요가 없다
         self.net = build_model(ckpt["model"], ckpt["mode"], pretrained=False,
@@ -95,7 +99,7 @@ def list_checkpoints(runs_dir: Path = RUNS_DIR) -> list[tuple[str, Path]]:
 
     weights/ 의 데모용 모델을 맨 앞에 두고, 그 뒤에 runs/ 의 실험 모델을 성능 좋은 순서로 붙인다.
     """
-    demo = [(f"⭐ {p.stem} (데모용)", p) for p in sorted(WEIGHTS_DIR.glob("*.pth"))]
+    demo = [(f"[데모용] {p.stem}", p) for p in sorted(WEIGHTS_DIR.glob("*.pth"))]
     found = []
     for ckpt in runs_dir.glob("*/best.pth"):
         score, desc = 0.0, ""
