@@ -1,0 +1,22 @@
+# 데이터 (용량이 커서 저장소에 올리지 않음)
+raw_videos/*/*
+!raw_videos/*/.gitkeep
+raw_image/
+frames/
+dataset/
+
+# 실험 결과: 가중치는 올리지 않고, 비교표와 그래프만 올린다
+runs/*/best.pth
+runs/*/history.csv
+
+# 데모용 최종 모델은 weights/ 에 두고 올린다 (100MB 이하)
+!weights/*.pth
+
+# 파이썬, 에디터, OS
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
+.gradio/

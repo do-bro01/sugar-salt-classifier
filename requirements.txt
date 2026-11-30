@@ -1,0 +1,10 @@
+torch>=2.2
+torchvision>=0.17
+opencv-python>=4.9
+gradio>=6.0
+pillow>=10.0
+pillow-heif>=0.16
+numpy>=1.26
+pandas>=2.0
+matplotlib>=3.8
+tqdm>=4.66
