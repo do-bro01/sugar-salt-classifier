@@ -1,0 +1,32 @@
+{
+  "name": "cnn_basic_scratch_sgd_noaug",
+  "model": "cnn_basic",
+  "mode": "scratch",
+  "optimizer": "sgd",
+  "lr": 0.01,
+  "aug": false,
+  "epochs": 10,
+  "batch_size": 32,
+  "trainable_params": 197026,
+  "total_params": 197026,
+  "best_epoch": 8,
+  "best_val_acc": 0.8168,
+  "train_time_sec": 155.7,
+  "device": "mps",
+  "test": {
+    "frame_acc": 0.4839,
+    "session_acc": 0.5,
+    "n_frames": 248,
+    "n_sessions": 8,
+    "confusion": [
+      [
+        2,
+        124
+      ],
+      [
+        4,
+        118
+      ]
+    ]
+  }
+}

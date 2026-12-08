@@ -46,6 +46,9 @@ def build_transforms(img_size: int = 224, resize: int = 256, aug: bool = True):
         transforms.RandomHorizontalFlip(),
         transforms.RandomVerticalFlip(),
         RandomRot90(),
+        # 흰 종이 소금 영상(8K)만 유난히 흐려서 "흐리면 소금"이라는 지름길이 생겼다.
+        # 두 클래스 모두 무작위로 흐리게 만들어 선명도가 정답의 단서가 되지 않게 한다.
+        transforms.RandomApply([transforms.GaussianBlur(kernel_size=9, sigma=(0.5, 2.5))], p=0.5),
         # 조명 조건이 바뀌어도 맞히도록 밝기·대비를 흔든다.
         # 색조(hue)는 건드리지 않는다: 하얀 결정의 색은 바뀌면 안 되는 정보이기 때문
         transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.1),

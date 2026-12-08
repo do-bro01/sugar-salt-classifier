@@ -1,0 +1,32 @@
+{
+  "name": "resnet18_transfer_adam_aug",
+  "model": "resnet18",
+  "mode": "transfer",
+  "optimizer": "adam",
+  "lr": 0.001,
+  "aug": true,
+  "epochs": 10,
+  "batch_size": 32,
+  "trainable_params": 1026,
+  "total_params": 11177538,
+  "best_epoch": 10,
+  "best_val_acc": 0.9901,
+  "train_time_sec": 146.0,
+  "device": "mps",
+  "test": {
+    "frame_acc": 0.9839,
+    "session_acc": 1.0,
+    "n_frames": 248,
+    "n_sessions": 8,
+    "confusion": [
+      [
+        122,
+        4
+      ],
+      [
+        0,
+        122
+      ]
+    ]
+  }
+}

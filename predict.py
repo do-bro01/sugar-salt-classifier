@@ -102,13 +102,13 @@ def list_checkpoints(runs_dir: Path = RUNS_DIR) -> list[tuple[str, Path]]:
     demo = [(f"[데모용] {p.stem}", p) for p in sorted(WEIGHTS_DIR.glob("*.pth"))]
     found = []
     for ckpt in runs_dir.glob("*/best.pth"):
-        score, desc = 0.0, ""
+        score, desc = (0.0, 0.0, 0.0), ""
         res_path = ckpt.parent / "results.json"
         if res_path.exists():
             res = json.loads(res_path.read_text(encoding="utf-8"))
             test = res.get("test") or {}
             # 테스트 세션 정확도 → 테스트 프레임 정확도 → 검증 정확도 순으로 기준을 잡는다
-            score = test.get("session_acc", test.get("frame_acc", res.get("best_val_acc", 0.0)))
+            score = (test.get("session_acc", 0.0), test.get("frame_acc", 0.0), res.get("best_val_acc", 0.0))
             if test:
                 desc = f" · 테스트 {test.get('frame_acc', 0):.0%}"
             else:

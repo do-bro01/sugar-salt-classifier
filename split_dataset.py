@@ -8,6 +8,8 @@
 나누는 규칙:
     - config.TEST_ONLY_PRODUCTS 의 제품 → 전부 test_unseen (처음 보는 제품 평가용)
     - 나머지 제품 → 제품마다 세션을 섞은 뒤 VAL_RATIO, TEST_RATIO 만큼 val, test로
+    (현재 설정은 TEST_RATIO = 0, TEST_ONLY_PRODUCTS = [] 이라 train / val 로만 나뉜다.
+     테스트는 학습에 없는 배경에서 따로 찍은 frames_test/ 로 한다.)
 
 결과 폴더 (ImageFolder와 같은 구조):
     dataset/<split>/<클래스>/<제품>_<세션>_<원본프레임이름>.jpg
@@ -33,7 +35,7 @@ def split_counts(n: int) -> tuple[int, int]:
     """세션 n개에서 val, test로 보낼 개수를 정한다. 세션이 적어도 val은 최소 1개 확보."""
     if n >= 3:
         n_val = max(1, round(n * VAL_RATIO))
-        n_test = max(1, round(n * TEST_RATIO))
+        n_test = max(1, round(n * TEST_RATIO)) if TEST_RATIO > 0 else 0
     elif n == 2:
         n_val, n_test = 1, 0
     else:
@@ -91,7 +93,7 @@ def main() -> None:
                     assignment[s] = "test"
                 else:
                     assignment[s] = "train"
-            if len(sessions) < 3:
+            if len(sessions) < 3 and TEST_RATIO > 0:
                 print(f"[주의] {product}: 세션이 {len(sessions)}개뿐이라 test에 넣지 못했습니다")
 
         for sess_dir, split in sorted(assignment.items()):

@@ -25,19 +25,18 @@ def main() -> None:
     rows = []
     for path in sorted(args.runs.glob("*/results.json")):
         r = json.loads(path.read_text(encoding="utf-8"))
-        test, unseen = r.get("test") or {}, r.get("test_unseen") or {}
+        test = r.get("test") or {}
         rows.append([
             r["name"], r["model"], r["mode"], r["optimizer"], "O" if r["aug"] else "X",
             f"{r['trainable_params']:,}", pct(r["best_val_acc"]),
             pct(test.get("frame_acc")), pct(test.get("session_acc")),
-            pct(unseen.get("frame_acc")), pct(unseen.get("session_acc")),
             f"{r['train_time_sec']:.0f}s",
         ])
     if not rows:
         raise SystemExit("runs 폴더에 결과가 없습니다. train.py를 먼저 실행하세요.")
 
     header = ["실험", "모델", "방식", "최적화", "증강", "학습 파라미터", "검증",
-              "테스트(프레임)", "테스트(세션)", "처음 보는 제품(프레임)", "처음 보는 제품(세션)", "학습 시간"]
+              "테스트(프레임)", "테스트(영상)", "학습 시간"]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
     table = "\n".join(lines)

@@ -1,327 +1,218 @@
-"""맛보지 않고 구별하는 AI - 로컬 웹앱 (Gradio).
+"""맛보지 않고 구별하는 AI - 로컬 웹앱.
 
 실행:
     python app.py
 브라우저가 자동으로 열린다 (기본 주소 http://127.0.0.1:7860).
 
-화면 구성:
-    왼쪽  : 접사 영상 또는 사진 입력, 촬영 팁, 모델 선택
-    오른쪽: 최종 판정, 클래스별 확률, 시간에 따른 설탕 확률 그래프
-    아래  : 분석한 프레임과 프레임별 판정, Grad-CAM 판단 근거
+구성:
+    서버  : FastAPI. 판정은 predict.py, 판단 근거는 gradcam.py 를 그대로 쓴다.
+    화면  : web/ 의 HTML·CSS·JS (직접 만든 화면, 인터넷 없이도 동작)
 
-아이콘은 모두 assets/icons/ 의 직접 그린 SVG를 쓴다.
+판정 과정을 화면에 실시간으로 보여주기 위해 /api/analyze 는 결과를 한 번에 보내지 않고
+한 줄짜리 JSON(NDJSON)을 단계마다 흘려보낸다.
+    start  → 분석할 프레임 수
+    frame  → 프레임별 설탕 확률과 작은 미리보기 (몇 장씩 묶어서 계산)
+    cam    → 판단 근거(Grad-CAM) 이미지
+    done   → 최종 판정
 """
 import argparse
+import base64
+import json
+import tempfile
+import threading
+import webbrowser
 from pathlib import Path
 
-import gradio as gr
+import cv2
 import numpy as np
-import pandas as pd
+import uvicorn
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
-from config import CLASS_KO, ROOT, RUNS_DIR
+from config import CLASS_KO, FRAME_SHORT_SIDE, ROOT, RUNS_DIR
 from gradcam import GradCAM
-from predict import Predictor, analyze_image, analyze_video, list_checkpoints
+from predict import Predictor, list_checkpoints
+from video_utils import (IMAGE_EXT, VIDEO_EXT, filter_blurry, read_image, read_video_frames,
+                         resize_short_side, video_duration)
 
 # 확신도가 이 값보다 낮으면 "판단이 어렵다"고 솔직하게 표시한다
 UNSURE_THRESHOLD = 0.65
 # 판단 근거(Grad-CAM)를 보여줄 최대 프레임 수
 CAM_FRAMES = 6
+# 영상에서 뽑는 프레임 (학습 데이터를 만들 때와 같은 초당 2장, 최대 60장)
+FPS, MAX_FRAMES, BLUR_RATIO = 2.0, 60, 0.5
+# 프레임 확률을 몇 장씩 묶어 계산해서 화면에 흘려보낼지
+CHUNK = 4
 
+WEB_DIR = ROOT / "web"
 ICON_DIR = ROOT / "assets" / "icons"
-ICONS = {p.stem: p.read_text(encoding="utf-8") for p in ICON_DIR.glob("*.svg")}
 
 _predictors: dict[str, Predictor] = {}  # 같은 모델을 매번 다시 읽지 않도록 저장해 둔다
 _cams: dict[str, GradCAM] = {}
+_lock = threading.Lock()  # 판정은 한 번에 하나씩 (GPU 메모리를 나눠 쓰지 않도록)
 
 
-def get_predictor(ckpt_path: str) -> Predictor:
-    if ckpt_path not in _predictors:
-        _predictors[ckpt_path] = Predictor(ckpt_path)
-    return _predictors[ckpt_path]
+def get_predictor(path: str) -> Predictor:
+    if path not in _predictors:
+        _predictors[path] = Predictor(path)
+    return _predictors[path]
 
 
-def get_cam(ckpt_path: str) -> GradCAM:
-    if ckpt_path not in _cams:
-        _cams[ckpt_path] = GradCAM(get_predictor(ckpt_path))
-    return _cams[ckpt_path]
+def get_cam(path: str) -> GradCAM:
+    if path not in _cams:
+        _cams[path] = GradCAM(get_predictor(path))
+    return _cams[path]
 
 
-def icon(name: str, cls: str = "ic") -> str:
-    """직접 만든 SVG 아이콘을 HTML 안에 넣는다."""
-    return f'<span class="{cls}">{ICONS.get(name, "")}</span>'
+def to_data_url(img_rgb: np.ndarray, size: int = 320, quality: int = 82) -> str:
+    """RGB 배열 → 화면에 바로 넣을 수 있는 JPEG data URL (가운데 정사각형으로 잘라 축소)."""
+    h, w = img_rgb.shape[:2]
+    c = min(h, w)
+    sq = img_rgb[(h - c) // 2:(h + c) // 2, (w - c) // 2:(w + c) // 2]
+    sq = cv2.resize(sq, (size, size), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(sq, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
-# ---------------------------------------------------------------------------
-# 결과 화면 만들기
-# ---------------------------------------------------------------------------
-def verdict_html(result: dict, source: str) -> str:
-    """최종 판정 카드 (HTML)."""
-    idx = int(result["mean_prob"].argmax())
-    conf = float(result["mean_prob"][idx])
-    label = result["label"]
-    n = len(result["frames"])
-    detail = f"프레임 {n}장 분석" if source == "video" else "사진 1장 분석"
-    if result["dropped"]:
-        detail += f" · 흐린 프레임 {result['dropped']}장 제외"
-
-    if conf < UNSURE_THRESHOLD:
-        body = (f'<div class="v-eyebrow">판정 결과</div>'
-                f'<div class="v-main">판단이 어려워요</div>'
-                f'<div class="v-sub">{CLASS_KO[label]} 쪽으로 조금 기울었어요 ({conf:.0%}) · {detail}</div>'
-                f'<div class="v-tip">초점이 맞도록 더 가까이, 천천히 다시 찍어 보세요</div>')
-        return f'<div class="verdict unsure">{icon("unsure", "v-icon")}<div>{body}</div></div>'
-    body = (f'<div class="v-eyebrow">판정 결과</div>'
-            f'<div class="v-main">{CLASS_KO[label]}입니다</div>'
-            f'<div class="v-sub">확신도 {conf:.0%} · {detail}</div>')
-    return f'<div class="verdict {label}">{icon(label, "v-icon")}<div>{body}</div></div>'
+MODEL_KO = {"cnn_basic": "기본 CNN", "cnn_tuned": "개선 CNN", "resnet18": "ResNet18", "mobilenet_v3": "MobileNetV3"}
+MODE_KO = {"scratch": "처음부터 학습", "transfer": "전이학습", "finetune": "파인튜닝"}
 
 
-def prob_table(result: dict) -> pd.DataFrame | None:
-    """시간에 따른 설탕 확률 (영상일 때만 그래프로 보여준다)."""
-    if len(result["frames"]) < 2:
-        return None
-    sugar_idx = 1  # config.CLASSES 순서: salt=0, sugar=1
-    return pd.DataFrame({
-        "시간(초)": np.round(result["times"], 2),
-        "설탕 확률": np.round(result["probs"][:, sugar_idx], 3),
-    })
+def pretty_label(label: str) -> str:
+    """'resnet18_finetune_adam_aug · 테스트 100%' → 'ResNet18 파인튜닝 · Adam · 증강 · 테스트 100%'"""
+    name, _, rest = label.partition(" · ")
+    prefix = ""
+    if name.startswith("[데모용] "):
+        prefix, name = "데모용 · ", name[len("[데모용] "):]
+    for key, ko in MODEL_KO.items():
+        if name.startswith(key + "_"):
+            parts = name[len(key) + 1:].split("_")  # [방식, 최적화, 증강]
+            words = [ko] + [MODE_KO.get(parts[0], parts[0])] if parts else [ko]
+            if len(parts) > 1:
+                words.append({"adam": "Adam", "sgd": "SGD"}.get(parts[1], parts[1]))
+            if len(parts) > 2 and parts[2] == "aug":
+                words.append("증강")
+            name = " ".join(words[:2]) + "".join(f" · {w}" for w in words[2:])
+            break
+    return prefix + name + (f" · {rest}" if rest else "")
 
 
-def even_picks(n: int, limit: int) -> list[int]:
-    """0 ~ n-1 에서 최대 limit개를 고르게 고른다 (중복 없이, 순서 유지)."""
-    return list(dict.fromkeys(np.linspace(0, n - 1, min(n, limit)).round().astype(int).tolist()))
+def line(obj: dict) -> bytes:
+    return (json.dumps(obj, ensure_ascii=False) + "\n").encode()
 
 
-def gallery_items(result: dict, limit: int = 12) -> list[tuple[np.ndarray, str]]:
-    """분석한 프레임 중 최대 limit장을 고르게 골라 프레임별 판정과 함께 보여준다."""
-    items = []
-    for i in even_picks(len(result["frames"]), limit):
-        p = result["probs"][i]
-        cls = "sugar" if p[1] >= p[0] else "salt"
-        caption = f"{result['times'][i]:.1f}초 · {CLASS_KO[cls]} {p.max():.0%}"
-        items.append((result["frames"][i], caption))
-    return items
+def load_frames(path: Path, kind: str) -> tuple[list[float], list[np.ndarray], int]:
+    """영상이면 프레임을 뽑아 흐린 것을 거르고, 사진이면 한 장을 학습 배율로 맞춘다."""
+    if kind == "image":
+        return [0.0], [read_image(path, FRAME_SHORT_SIDE)], 0
+    fps = FPS
+    duration = video_duration(path)
+    if duration * fps > MAX_FRAMES:  # 긴 영상은 간격을 넓혀 MAX_FRAMES장만 고르게 뽑는다
+        fps = MAX_FRAMES / duration
+    sampled = read_video_frames(path, fps=fps, trim_sec=0.3, short_side=FRAME_SHORT_SIDE)
+    if not sampled:
+        raise ValueError("영상에서 프레임을 읽지 못했어요. 파일 형식을 확인해 주세요.")
+    images = [img for _, img in sampled]
+    keep, _ = filter_blurry(images, BLUR_RATIO)
+    return [sampled[i][0] for i in keep], [images[i] for i in keep], len(images) - len(keep)
 
 
-def cam_items(result: dict, cam: GradCAM) -> list[tuple[np.ndarray, str]]:
-    """최종 판정(예: 설탕)의 근거를 프레임별 Grad-CAM으로 보여준다."""
-    picks = even_picks(len(result["frames"]), CAM_FRAMES)
-    target = cam.p.classes.index(result["label"])
-    explained = cam.explain([result["frames"][i] for i in picks], target=target)
-    items = []
-    for i, r in zip(picks, explained):
-        # 히트맵이 반투명하게 겹쳐 있어 결정 모양도 함께 보인다
-        items.append((r["overlay"], f"{result['times'][i]:.1f}초 · 판단 근거"))
-    return items
+def analyze_stream(path: Path, kind: str, ckpt: str):
+    """판정 과정을 단계별 JSON 한 줄씩 만들어 낸다."""
+    try:
+        with _lock:
+            predictor = get_predictor(ckpt)
+            yield line({"type": "status", "text": "프레임을 읽고 있어요"})
+            times, frames, dropped = load_frames(path, kind)
+            yield line({"type": "start", "kind": kind, "n": len(frames), "dropped": dropped})
+
+            probs = []
+            for s in range(0, len(frames), CHUNK):
+                p = predictor.predict_arrays(frames[s:s + CHUNK])
+                for k, pr in enumerate(p):
+                    i = s + k
+                    probs.append(pr)
+                    yield line({"type": "frame", "i": i, "t": round(float(times[i]), 2),
+                                "sugar": round(float(pr[predictor.classes.index("sugar")]), 4),
+                                "thumb": to_data_url(frames[i], 240)})
+
+            probs = np.array(probs)
+            mean = probs.mean(axis=0)  # 학습 때 세션 평가와 같은 방식: 프레임 확률의 평균
+            idx = int(mean.argmax())
+            label = predictor.classes[idx]
+
+            # 판단 근거: 최종 판정 클래스를 기준으로 고르게 고른 프레임의 Grad-CAM
+            yield line({"type": "status", "text": "판단 근거를 그리고 있어요"})
+            picks = list(dict.fromkeys(np.linspace(0, len(frames) - 1, min(len(frames), CAM_FRAMES))
+                                       .round().astype(int).tolist()))
+            explained = get_cam(ckpt).explain([frames[i] for i in picks], target=idx)
+            yield line({"type": "cam", "items": [
+                {"i": i, "t": round(float(times[i]), 2), "view": to_data_url(r["view"], 320),
+                 "overlay": to_data_url(r["overlay"], 320)} for i, r in zip(picks, explained)]})
+
+            sugar = float(mean[predictor.classes.index("sugar")])
+            yield line({"type": "done", "label": label, "label_ko": CLASS_KO[label],
+                        "sugar": round(sugar, 4), "conf": round(float(mean[idx]), 4),
+                        "unsure": bool(mean[idx] < UNSURE_THRESHOLD), "n": len(frames),
+                        "dropped": dropped})
+    except Exception as e:  # 화면에 이유를 보여주고 끝낸다
+        yield line({"type": "error", "text": str(e) or e.__class__.__name__})
+    finally:
+        path.unlink(missing_ok=True)
 
 
-def cam_header(label: str) -> str:
-    """Grad-CAM 구역 제목, 설명, 색상 범례."""
-    return (f'<div class="sec">{icon("heat", "sec-ic")}<div class="sec-txt">'
-            f'<div class="sec-t">판단 근거 (Grad-CAM)</div>'
-            f'<div class="sec-d">모델이 <b>{CLASS_KO[label]}</b>(이)라고 판단할 때 크게 영향을 준 위치예요. '
-            f'결정 위가 밝으면 결정 모양을 보고 판단한 것이고, 배경이나 종이 가장자리가 밝으면 '
-            f'엉뚱한 단서를 본 거예요.</div></div>'
-            f'<div class="cbar"><span>영향 낮음</span><div class="cbar-g"></div><span>영향 높음</span></div></div>')
+def create_app(runs_dir: Path) -> FastAPI:
+    app = FastAPI(title="맛보지 않고 구별하는 AI")
 
+    def model_list() -> list[dict]:
+        return [{"id": str(p), "label": pretty_label(label)} for label, p in list_checkpoints(runs_dir)]
 
-def to_outputs(result: dict, source: str, cam: GradCAM):
-    """판정 결과를 화면 컴포넌트 순서에 맞춰 반환한다.
+    @app.get("/")
+    def index():
+        return FileResponse(WEB_DIR / "index.html")
 
-    결과가 나오기 전에는 숨겨 두었던 칸들을 보이게 바꾼다.
-    """
-    label_probs = {CLASS_KO["sugar"]: float(result["mean_prob"][1]),
-                   CLASS_KO["salt"]: float(result["mean_prob"][0])}
-    table = prob_table(result)
-    return (
-        verdict_html(result, source),
-        gr.update(value=label_probs, visible=True),
-        gr.update(value=table, visible=table is not None),
-        gr.update(visible=True),
-        gr.update(value=gallery_items(result), visible=True),
-        gr.update(value=cam_header(result["label"]), visible=True),
-        gr.update(value=cam_items(result, cam), visible=True),
-    )
+    @app.get("/api/models")
+    def models():
+        return model_list()
 
+    @app.post("/api/analyze")
+    async def analyze(file: UploadFile = File(...), model: str = Form("")):
+        ids = {m["id"] for m in model_list()}
+        if not ids:
+            raise HTTPException(400, "학습된 모델이 없어요. train.py로 먼저 학습해 주세요.")
+        ckpt = model if model in ids else next(iter(m["id"] for m in model_list()))
+        ext = Path(file.filename or "").suffix.lower()
+        if ext in VIDEO_EXT:
+            kind = "video"
+        elif ext in IMAGE_EXT:
+            kind = "image"
+        else:
+            raise HTTPException(400, "영상(MOV, MP4)이나 사진(JPG, PNG, HEIC) 파일을 올려 주세요.")
+        # OpenCV는 파일 경로로만 영상을 읽을 수 있어서 임시 파일로 저장한다
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+            while chunk := await file.read(1 << 20):
+                tmp.write(chunk)
+        return StreamingResponse(analyze_stream(Path(tmp.name), kind, ckpt),
+                                 media_type="application/x-ndjson")
 
-# ---------------------------------------------------------------------------
-# 버튼 동작
-# ---------------------------------------------------------------------------
-def run_video(video_path: str | None, ckpt_label: str, choices: dict):
-    if not video_path:
-        raise gr.Error("영상을 먼저 올려 주세요.")
-    if not ckpt_label:
-        raise gr.Error("학습된 모델이 없습니다. train.py로 먼저 학습해 주세요.")
-    path = choices[ckpt_label]
-    result = analyze_video(get_predictor(path), video_path)
-    return to_outputs(result, "video", get_cam(path))
-
-
-def run_image(image: np.ndarray | None, ckpt_label: str, choices: dict):
-    if image is None:
-        raise gr.Error("사진을 먼저 올려 주세요.")
-    if not ckpt_label:
-        raise gr.Error("학습된 모델이 없습니다. train.py로 먼저 학습해 주세요.")
-    path = choices[ckpt_label]
-    result = analyze_image(get_predictor(path), image)
-    return to_outputs(result, "image", get_cam(path))
-
-
-# ---------------------------------------------------------------------------
-# 화면 구성
-# ---------------------------------------------------------------------------
-CSS = """
-.app-header { display: flex; align-items: center; gap: 16px; }
-.app-header .logo svg { width: 64px; height: 56px; display: block; }
-.app-header h1 { font-size: 2.2rem; font-weight: 800; margin: 0; color: #16202E; }
-.app-header p  { color: #5F6B7C; margin: 4px 0 0 0; }
-
-.in-h, .sec { display: flex; align-items: center; gap: 10px; font-weight: 700; color: #16202E; }
-.in-h .ic svg, .sec-ic svg { width: 24px; height: 24px; display: block; }
-.sec { align-items: flex-start; gap: 12px; padding: 4px 2px; }
-.sec .sec-txt { flex: 1; }
-.sec .sec-t { font-size: 1.05rem; }
-.sec .sec-d { font-weight: 400; font-size: 0.92rem; color: #4A5568; margin-top: 2px; }
-
-.cbar { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 400;
-        color: #4A5568; white-space: nowrap; margin-top: 4px; }
-.cbar-g { width: 140px; height: 12px; border-radius: 6px; border: 1px solid #C9C9C4;
-          background: linear-gradient(90deg, #F6F5F1 0%, #932667 35%, #DD513A 60%, #FCA50A 80%, #FCFFA4 100%); }
-
-.verdict { display: flex; align-items: center; gap: 20px; border-radius: 16px; padding: 24px 28px;
-           border: 2px solid transparent; }
-.verdict .v-icon svg { width: 64px; height: 64px; display: block; }
-.verdict .v-eyebrow { font-size: 0.85rem; font-weight: 700; letter-spacing: 0.08em; opacity: 0.8; }
-.verdict .v-main { font-size: 2.6rem; font-weight: 800; line-height: 1.2; margin-top: 4px; }
-.verdict .v-sub  { font-size: 1rem; margin-top: 6px; }
-.verdict .v-tip  { font-size: 0.95rem; margin-top: 10px; }
-.verdict.sugar  { background: #FBF1E3; border-color: #E9A94F; color: #6B3D06; }
-.verdict.salt   { background: #E6EEF8; border-color: #8DB4EA; color: #173A66; }
-.verdict.unsure { background: #F1F1EF; border-color: #C9C9C4; color: #333333; }
-.verdict.empty  { display: block; background: transparent; border: 2px dashed #C9C9C4; color: #4A5568; }
-
-.guide { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
-.guide .g-step { display: flex; align-items: flex-start; gap: 14px; }
-.guide .g-num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #16202E; color: #F6F5F1;
-                font-weight: 700; display: flex; align-items: center; justify-content: center; }
-.guide .g-title { font-weight: 700; color: #16202E; }
-.guide .g-desc  { font-size: 0.92rem; color: #5F6B7C; margin-top: 2px; }
-
-.tips { display: flex; flex-direction: column; gap: 12px; }
-.tips .tip { display: flex; align-items: flex-start; gap: 12px; }
-.tips .ic svg { width: 26px; height: 26px; display: block; flex: none; }
-.tips .t-title { font-weight: 700; color: #16202E; }
-.tips .t-desc  { font-size: 0.9rem; color: #5F6B7C; }
-"""
-
-# 결과가 나오기 전 오른쪽에 보여줄 사용 방법 안내
-EMPTY_VERDICT = """
-<div class="verdict empty">
-  <div class="v-eyebrow">사용 방법</div>
-  <div class="guide">
-    <div class="g-step"><div class="g-num">1</div><div>
-      <div class="g-title">가루를 검은 종이나 흰 종이에 얇게 펴기</div>
-      <div class="g-desc">화면이 결정으로 가득 차도록 넓게 펴 주세요</div></div></div>
-    <div class="g-step"><div class="g-num">2</div><div>
-      <div class="g-title">가까이에서 10초 정도 천천히 촬영</div>
-      <div class="g-desc">화면을 길게 눌러 초점을 고정하면 더 정확해요</div></div></div>
-    <div class="g-step"><div class="g-num">3</div><div>
-      <div class="g-title">영상을 올리고 판별하기</div>
-      <div class="g-desc">프레임마다 판정한 뒤 평균을 내서 최종 결과와 판단 근거를 보여줘요</div></div></div>
-  </div>
-</div>
-"""
-
-TIPS = [
-    ("focus", "초점 고정", "결정 하나하나의 모서리가 보일 만큼 가까이, 화면을 길게 눌러 초점을 고정해요"),
-    ("move", "천천히 움직이기", "흐린 프레임은 자동으로 빠지지만, 많으면 판정에 쓰는 장수가 줄어요"),
-    ("frame", "결정만 가득 차게", "포장지나 숟가락이 같이 찍히지 않게 화면을 결정으로 채워요"),
-    ("hdr", "HDR 동영상 끄기", "폰의 HDR 동영상 설정을 끄면 색이 바래지 않아요"),
-]
-TIPS_HTML = '<div class="tips">' + "".join(
-    f'<div class="tip">{icon(name)}<div><div class="t-title">{title}</div>'
-    f'<div class="t-desc">{desc}</div></div></div>' for name, title, desc in TIPS) + "</div>"
-
-FRAMES_HEADER = (f'<div class="sec">{icon("frames", "sec-ic")}<div class="sec-txt">'
-                 f'<div class="sec-t">분석한 프레임</div>'
-                 f'<div class="sec-d">영상에서 뽑은 프레임과 프레임별 판정이에요</div></div></div>')
-
-# 직접 그린 아이콘이 어두운 배경에서 안 보이지 않도록 밝은 테마로 고정한다
-FORCE_LIGHT_JS = """
-() => {
-  const url = new URL(window.location);
-  if (url.searchParams.get('__theme') !== 'light') {
-    url.searchParams.set('__theme', 'light');
-    window.location.href = url.href;
-  }
-}
-"""
-
-
-def build_app(runs_dir: Path) -> gr.Blocks:
-    checkpoints = list_checkpoints(runs_dir)
-    choices = {label: str(path) for label, path in checkpoints}
-
-    with gr.Blocks(title="맛보지 않고 구별하는 AI") as demo:
-        choices_state = gr.State(choices)
-        gr.HTML(f'<div class="app-header">{icon("logo", "logo")}<div>'
-                f'<h1>맛보지 않고 구별하는 AI</h1>'
-                f'<p>접사로 찍은 하얀 결정이 설탕인지 소금인지 판정합니다</p></div></div>')
-
-        with gr.Row(equal_height=False):
-            # ---- 입력 ----
-            with gr.Column(scale=5):
-                with gr.Tabs():
-                    with gr.Tab("영상"):
-                        gr.HTML(f'<div class="in-h">{icon("video")}접사 영상</div>')
-                        video_in = gr.Video(show_label=False, sources=["upload", "webcam"], height=340)
-                        video_btn = gr.Button("판별하기", variant="primary", size="lg",
-                                              icon=str(ICON_DIR / "scan.svg"))
-                    with gr.Tab("사진"):
-                        gr.HTML(f'<div class="in-h">{icon("photo")}접사 사진</div>')
-                        image_in = gr.Image(show_label=False, type="numpy",
-                                            sources=["upload", "webcam", "clipboard"], height=340)
-                        image_btn = gr.Button("판별하기", variant="primary", size="lg",
-                                              icon=str(ICON_DIR / "scan.svg"))
-                with gr.Accordion("촬영 팁", open=False):
-                    gr.HTML(TIPS_HTML)
-                model_dd = gr.Dropdown(
-                    choices=list(choices), value=next(iter(choices), None), label="사용할 모델",
-                    info="성능이 좋은 순서로 정렬되어 있어요" if choices else "학습된 모델이 없습니다")
-
-            # ---- 결과 (처음에는 사용 방법만 보이고, 판별 후 나머지가 나타남) ----
-            with gr.Column(scale=6):
-                verdict_out = gr.HTML(EMPTY_VERDICT)
-                label_out = gr.Label(label="클래스별 확률", num_top_classes=2, show_heading=False,
-                                     visible=False)
-                plot_out = gr.LinePlot(x="시간(초)", y="설탕 확률", y_lim=[0, 1],
-                                       tooltip=["시간(초)", "설탕 확률"], height=280,
-                                       label="시간에 따른 설탕 확률",
-                                       caption="0.5보다 높으면 설탕, 낮으면 소금 쪽입니다",
-                                       visible=False)
-
-        frames_head = gr.HTML(FRAMES_HEADER, visible=False)
-        gallery_out = gr.Gallery(show_label=False, columns=6, rows=1, height=240,
-                                 object_fit="cover", visible=False)
-        cam_head = gr.HTML(visible=False)
-        cam_out = gr.Gallery(show_label=False, columns=6, rows=1, height=240, object_fit="cover",
-                             visible=False)
-
-        outputs = [verdict_out, label_out, plot_out, frames_head, gallery_out, cam_head, cam_out]
-        video_btn.click(run_video, [video_in, model_dd, choices_state], outputs)
-        image_btn.click(run_image, [image_in, model_dd, choices_state], outputs)
-    return demo
+    app.mount("/icons", StaticFiles(directory=ICON_DIR), name="icons")
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+    return app
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="설탕/소금 판별 웹앱")
     parser.add_argument("--runs", type=Path, default=RUNS_DIR, help="학습 결과 폴더")
     parser.add_argument("--port", type=int, default=7860)
+    parser.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
     args = parser.parse_args()
 
-    demo = build_app(args.runs)
-    demo.launch(server_port=args.port, inbrowser=True, footer_links=[],
-                theme=gr.themes.Soft(primary_hue="blue"), css=CSS, js=FORCE_LIGHT_JS)
+    url = f"http://127.0.0.1:{args.port}"
+    if not args.no_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    print(f"웹앱 주소: {url}")
+    uvicorn.run(create_app(args.runs), host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@ raw_videos/*/*
 !raw_videos/*/.gitkeep
 raw_image/
 frames/
+frames_test/
 dataset/
+test/
 
 # 실험 결과: 가중치는 올리지 않고, 비교표와 그래프만 올린다
 runs/*/best.pth

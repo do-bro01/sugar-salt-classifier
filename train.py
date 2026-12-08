@@ -39,7 +39,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from config import CLASSES, DATASET_DIR, IMAGENET_MEAN, IMAGENET_STD, RUNS_DIR, SEED
+from config import CLASSES, DATASET_DIR, IMAGENET_MEAN, IMAGENET_STD, RUNS_DIR, SEED, TEST_DIR
 from data import FrameDataset, build_transforms
 from models import MODEL_NAMES, PRETRAINED_MODELS, build_model, count_params
 
@@ -264,15 +264,14 @@ def main() -> None:
         "trainable_params": trainable, "total_params": total,
         "best_epoch": best["epoch"], "best_val_acc": round(best["val_acc"], 4),
         "train_time_sec": round(train_time, 1), "device": str(device),
-        "test": evaluate_split(net, args.data / "test", eval_tf, criterion, device, args.batch_size),
-        "test_unseen": evaluate_split(net, args.data / "test_unseen", eval_tf, criterion, device,
-                                      args.batch_size),
+        # 테스트: 학습에 없는 배경(접시)에서 따로 찍은 영상·사진 (config.TEST_DIR)
+        "test": evaluate_split(net, TEST_DIR, eval_tf, criterion, device, args.batch_size),
     }
     with open(out_dir / "results.json", "w", encoding="utf-8") as fp:
         json.dump(results, fp, ensure_ascii=False, indent=2)
 
     print(f"\n최고 검증 정확도 {best['val_acc']:.4f} (epoch {best['epoch']}), 학습 시간 {train_time:.0f}초")
-    for key in ["test", "test_unseen"]:
+    for key in ["test"]:
         r = results[key]
         if r:
             print(f"{key:<12} 프레임 정확도 {r['frame_acc']:.4f} ({r['n_frames']}장), "

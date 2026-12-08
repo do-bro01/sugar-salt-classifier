@@ -1,0 +1,32 @@
+{
+  "name": "cnn_tuned_scratch_adam_aug",
+  "model": "cnn_tuned",
+  "mode": "scratch",
+  "optimizer": "adam",
+  "lr": 0.001,
+  "aug": true,
+  "epochs": 10,
+  "batch_size": 32,
+  "trainable_params": 288162,
+  "total_params": 288162,
+  "best_epoch": 9,
+  "best_val_acc": 0.9653,
+  "train_time_sec": 222.1,
+  "device": "mps",
+  "test": {
+    "frame_acc": 0.7944,
+    "session_acc": 0.75,
+    "n_frames": 248,
+    "n_sessions": 8,
+    "confusion": [
+      [
+        126,
+        0
+      ],
+      [
+        51,
+        71
+      ]
+    ]
+  }
+}
