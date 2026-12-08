@@ -10,7 +10,8 @@
 
 ![웹앱 화면: 소금 영상을 판별한 결과](docs/demo.png)
 
-- 최종 발표자료: [`docs/최종발표_맛보지않고구별하는AI.pdf`](docs/최종발표_맛보지않고구별하는AI.pdf) · 원고: [`docs/최종발표_원고.md`](docs/최종발표_원고.md)
+- 최종 발표자료: [PDF](docs/최종발표_맛보지않고구별하는AI.pdf) · [PPTX (편집용)](docs/최종발표_맛보지않고구별하는AI.pptx) · 원고: [`docs/최종발표_원고.md`](docs/최종발표_원고.md)
+  - PPTX는 Noto Sans KR, Noto Serif KR, IBM Plex Mono 글꼴을 씁니다. 설치되어 있지 않으면 다른 글꼴로 바뀌어 보입니다.
 
 ---
 
