@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from config import CLASS_KO, FRAME_SHORT_SIDE, ROOT, RUNS_DIR
@@ -168,9 +168,22 @@ def create_app(runs_dir: Path) -> FastAPI:
     def model_list() -> list[dict]:
         return [{"id": str(p), "label": pretty_label(label)} for label, p in list_checkpoints(runs_dir)]
 
-    @app.get("/")
+    # 화면 파일을 고친 뒤 브라우저가 예전 CSS·JS를 캐시에서 꺼내 쓰면 새 HTML과 섞여 화면이 깨진다.
+    # 그래서 화면 파일은 매번 최신인지 확인하게 하고, CSS·JS 주소에 수정 시각을 붙인다.
+    @app.middleware("http")
+    async def no_stale_assets(request, call_next):
+        response = await call_next(request)
+        if not request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.get("/", response_class=HTMLResponse)
     def index():
-        return FileResponse(WEB_DIR / "index.html")
+        html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        for name in ("app.css", "app.js"):
+            version = int((WEB_DIR / name).stat().st_mtime)
+            html = html.replace(f"/static/{name}\"", f"/static/{name}?v={version}\"")
+        return html
 
     @app.get("/api/models")
     def models():

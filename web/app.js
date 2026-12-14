@@ -14,7 +14,6 @@
     video: $("pv-video"), img: $("pv-img"), fallback: $("pv-fallback"),
     file: $("file"), fileRow: $("file-row"), fileName: $("file-name"), reset: $("reset"),
     analyze: $("analyze"), analyzeText: $("analyze-text"), analyzeFill: $("analyze-fill"),
-    panel: $("verdict-panel"),
     liveStatus: $("live-status"), liveN: $("live-n"), liveTotal: $("live-total"), liveLean: $("live-lean"),
     result: $("result"), vWord: $("v-word"), vConf: $("v-conf"), vN: $("v-n"),
     vDropWrap: $("v-drop-wrap"), vDrop: $("v-drop"), vTip: $("v-tip"),
@@ -34,7 +33,7 @@
   const binEls = [...el.bins.children];
   binEls.forEach((b) => { b.className = "bin"; });
 
-  const setState = (s) => { el.panel.dataset.state = s; };
+  const setState = (s) => { document.body.dataset.state = s; };
 
   // ---------- 모델 목록 ----------
   async function loadModels() {

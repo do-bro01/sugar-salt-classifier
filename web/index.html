@@ -11,73 +11,42 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
-<header class="top">
-  <div class="brand">
-    <span class="mark" aria-hidden="true"><i class="salt"></i><i class="sugar"></i></span>
-    <h1>맛보지 않고 구별하는 AI</h1>
-    <span class="brand-sub">접사로 찍은 하얀 결정이 설탕인지 소금인지 가려냅니다</span>
-  </div>
-  <label class="model">
-    <span>모델</span>
-    <select id="model" aria-label="사용할 모델"></select>
-  </label>
-</header>
+<body data-state="idle">
 
-<main class="board">
-  <!-- 시료: 왼쪽에 고정 -->
-  <section class="sample" aria-label="시료">
-    <div class="stage" id="stage" tabindex="0" role="button" aria-label="영상이나 사진 파일 선택">
-      <div class="drop" id="drop">
-        <p class="drop-title">영상이나 사진을 여기에 놓으세요</p>
-        <p class="drop-sub">눌러서 고를 수도 있어요. MOV, MP4, JPG, PNG, HEIC</p>
-      </div>
-      <div class="preview" id="preview" hidden>
-        <video id="pv-video" muted loop playsinline hidden></video>
-        <img id="pv-img" alt="올린 사진" hidden>
-        <p class="pv-fallback" id="pv-fallback" hidden>이 형식은 미리보기를 지원하지 않아요.<br>판별은 그대로 할 수 있어요.</p>
-      </div>
-      <input type="file" id="file" accept="video/*,image/*,.mov,.heic,.heif" hidden>
+<!-- 위쪽 띠: 판정이 끝나면 띠 전체가 소금(청록) 또는 설탕(라즈베리) 색으로 바뀐다 -->
+<section class="band" aria-label="판정" aria-live="polite">
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><i class="salt"></i><i class="sugar"></i></span>
+      <h1>맛보지 않고 구별하는 AI</h1>
     </div>
+    <label class="model">
+      <span>모델</span>
+      <select id="model" aria-label="사용할 모델"></select>
+    </label>
+  </header>
 
-    <div class="file-row" id="file-row" hidden>
-      <span class="file-name" id="file-name"></span>
-      <button class="link" id="reset" type="button">다른 파일</button>
-    </div>
-
-    <button class="analyze" id="analyze" type="button" disabled>
-      <span class="analyze-fill" id="analyze-fill"></span>
-      <span class="analyze-text" id="analyze-text">판별하기</span>
-    </button>
-
-    <div class="tips">
-      <p class="tips-title">잘 나오게 찍으려면</p>
-      <ul>
-        <li>결정 모서리가 보일 만큼 가까이 대고, 화면을 길게 눌러 초점을 고정해요</li>
-        <li>천천히 움직여요. 흐린 프레임은 자동으로 빠져요</li>
-        <li>포장지나 숟가락이 같이 찍히지 않게 해요</li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- 판정 -->
-  <section class="verdict-panel" id="verdict-panel" data-state="idle" aria-label="판정" aria-live="polite">
-    <div class="slab">
+  <div class="hero">
+    <div class="hero-text">
+      <!-- 기다릴 때 -->
       <div class="guide">
-        <p class="guide-lead">하얀 가루를 가까이 찍어 올리면, 프레임마다 설탕인지 소금인지 판정해서 알려드려요.</p>
+        <h2 class="lead">하얀 가루, 설탕일까 소금일까?</h2>
+        <p class="lead-sub">가까이 찍은 영상이나 사진을 올리면 프레임마다 판정하고, 어디를 보고 판단했는지까지 보여드려요.</p>
         <ol class="steps">
-          <li><b>얇게 펴기</b>종이나 접시 위에, 화면이 결정으로 가득 차도록 펴 주세요</li>
-          <li><b>10초쯤 천천히 찍기</b>사진 한 장도 되지만 영상이면 더 정확해요</li>
-          <li><b>올리고 판별하기</b>왼쪽에 파일을 놓고 판별하기를 눌러 주세요</li>
+          <li><b>얇게 펴기</b>화면이 결정으로 가득 차도록 펴 주세요</li>
+          <li><b>10초쯤 천천히 찍기</b>화면을 길게 눌러 초점을 고정해요</li>
+          <li><b>올리고 판별하기</b>시료 창에 파일을 놓고 판별하기를 눌러요</li>
         </ol>
       </div>
 
+      <!-- 분석 중 -->
       <div class="live">
         <p class="live-status" id="live-status">시료를 올리고 있어요</p>
         <p class="live-count"><span id="live-n">0</span><span class="live-of"> / <span id="live-total">–</span> 프레임</span></p>
         <p class="live-lean" id="live-lean"></p>
       </div>
 
+      <!-- 결과 -->
       <div class="result" id="result">
         <p class="v-word" id="v-word"></p>
         <dl class="v-facts">
@@ -89,29 +58,57 @@
       </div>
     </div>
 
-    <!-- 결정 저울: 프레임 하나가 알갱이 하나. 그 프레임의 설탕 확률 자리에 떨어진다 -->
-    <div class="scale">
-      <div class="scale-head">
-        <h2 class="scale-title">프레임별 판정</h2>
-        <span class="scale-read" id="scale-read"></span>
+    <div class="hero-actions">
+      <button class="analyze" id="analyze" type="button" disabled>
+        <span class="analyze-fill" id="analyze-fill"></span>
+        <span class="analyze-text" id="analyze-text">판별하기</span>
+      </button>
+    </div>
+
+    <div class="media">
+      <div class="stage" id="stage" tabindex="0" role="button" aria-label="영상이나 사진 파일 선택">
+        <div class="drop" id="drop">
+          <p class="drop-title">영상이나 사진을 여기에 놓으세요</p>
+          <p class="drop-sub">눌러서 고를 수도 있어요. MOV, MP4, JPG, PNG, HEIC</p>
+        </div>
+        <div class="preview" id="preview" hidden>
+          <video id="pv-video" muted loop playsinline hidden></video>
+          <img id="pv-img" alt="올린 사진" hidden>
+          <p class="pv-fallback" id="pv-fallback" hidden>이 형식은 미리보기를 지원하지 않아요.<br>판별은 그대로 할 수 있어요.</p>
+        </div>
+        <input type="file" id="file" accept="video/*,image/*,.mov,.heic,.heif" hidden>
       </div>
-      <p class="scale-note">알갱이 하나가 프레임 하나예요. 왼쪽에 쌓일수록 소금, 오른쪽에 쌓일수록 설탕으로 본 거예요.</p>
-      <div class="plot" id="plot">
-        <div class="bins" id="bins"></div>
-        <p class="plot-empty">판별을 시작하면 여기에 프레임이 하나씩 쌓여요</p>
-        <div class="tip-pop" id="tip-pop" hidden></div>
+      <div class="file-row" id="file-row" hidden>
+        <span class="file-name" id="file-name"></span>
+        <button class="link" id="reset" type="button">다른 파일</button>
       </div>
-      <div class="axis">
-        <div class="needle" id="needle"><span class="needle-label">평균</span></div>
-      </div>
-      <div class="axis-labels">
-        <span class="salt">소금</span><span class="mid">50%</span><span class="sugar">설탕</span>
-      </div>
+    </div>
+  </div>
+</section>
+
+<main class="below">
+  <!-- 결정 저울: 프레임 하나가 알갱이 하나. 그 프레임의 설탕 확률 자리에 떨어진다 -->
+  <section class="panel scale" aria-labelledby="scale-h">
+    <div class="scale-head">
+      <h2 id="scale-h">프레임별 판정</h2>
+      <span class="scale-read" id="scale-read"></span>
+    </div>
+    <p class="note">알갱이 하나가 프레임 하나예요. 왼쪽에 쌓일수록 소금, 오른쪽에 쌓일수록 설탕으로 본 거예요.</p>
+    <div class="plot" id="plot">
+      <div class="bins" id="bins"></div>
+      <p class="plot-empty">판별을 시작하면 여기에 프레임이 하나씩 쌓여요</p>
+      <div class="tip-pop" id="tip-pop" hidden></div>
+    </div>
+    <div class="axis">
+      <div class="needle" id="needle"><span class="needle-label">평균</span></div>
+    </div>
+    <div class="axis-labels">
+      <span class="salt">소금</span><span class="mid">50%</span><span class="sugar">설탕</span>
     </div>
   </section>
 
   <!-- 판단 근거 -->
-  <section class="look" id="look" hidden aria-labelledby="look-h">
+  <section class="panel look" id="look" hidden aria-labelledby="look-h">
     <div class="look-head">
       <h2 id="look-h">판단 근거</h2>
       <div class="seg" role="tablist" aria-label="이미지 보기 방식">
@@ -119,7 +116,7 @@
         <button role="tab" aria-selected="true" data-mode="cam">판단 근거</button>
       </div>
     </div>
-    <p class="look-desc" id="look-desc"></p>
+    <p class="note" id="look-desc"></p>
     <div class="cams" id="cams"></div>
     <div class="legend">
       <span>영향 낮음</span><span class="legend-bar"></span><span>영향 높음</span>
