@@ -1,22 +1,24 @@
 // 맛보지 않고 구별하는 AI - 화면 동작
 // 서버(/api/analyze)는 판정 과정을 한 줄짜리 JSON으로 흘려보낸다.
-// 프레임이 하나씩 도착할 때마다 판정 띠에 막대를 더하고, 저울 바늘을 평균 설탕 확률로 옮긴다.
+// 프레임이 하나씩 도착할 때마다 결정 저울에 알갱이를 떨어뜨리고, 평균 바늘을 옮긴다.
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const VIDEO_EXT = ["mov", "mp4", "m4v", "avi", "mkv"];
   const KO = { salt: "소금", sugar: "설탕" };
+  const BINS = 10;          // 저울 칸: 설탕 확률 10% 단위
+  const PLOT_MAX = 168;     // 알갱이가 가장 높이 쌓여도 이 높이(px)를 넘지 않게 크기를 고른다
 
   const el = {
     model: $("model"), stage: $("stage"), drop: $("drop"), preview: $("preview"),
-    video: $("pv-video"), img: $("pv-img"), fallback: $("pv-fallback"), chip: $("stage-chip"),
+    video: $("pv-video"), img: $("pv-img"), fallback: $("pv-fallback"),
     file: $("file"), fileRow: $("file-row"), fileName: $("file-name"), reset: $("reset"),
-    analyze: $("analyze"), analyzeText: $("analyze-text"),
-    guide: $("guide"), result: $("result"), verdict: $("verdict"), vIcon: $("v-icon"), vWord: $("v-word"),
-    vConf: $("v-conf"), vDetail: $("v-detail"), vTip: $("v-tip"),
-    balance: $("balance"), needle: $("needle"), balanceRead: $("balance-read"),
-    ribbonWrap: $("ribbon-wrap"), bars: $("bars"), ribbonCount: $("ribbon-count"), tipPop: $("tip-pop"),
-    t0: $("t0"), t1: $("t1"),
+    analyze: $("analyze"), analyzeText: $("analyze-text"), analyzeFill: $("analyze-fill"),
+    panel: $("verdict-panel"),
+    liveStatus: $("live-status"), liveN: $("live-n"), liveTotal: $("live-total"), liveLean: $("live-lean"),
+    result: $("result"), vWord: $("v-word"), vConf: $("v-conf"), vN: $("v-n"),
+    vDropWrap: $("v-drop-wrap"), vDrop: $("v-drop"), vTip: $("v-tip"),
+    scaleRead: $("scale-read"), plot: $("plot"), bins: $("bins"), tipPop: $("tip-pop"), needle: $("needle"),
     look: $("look"), lookDesc: $("look-desc"), cams: $("cams"), toast: $("toast"),
   };
 
@@ -25,6 +27,14 @@
   let busy = false;
   let frames = [];        // {i, t, sugar, thumb}
   let total = 0;
+  let cams = [];
+
+  // 저울 칸 만들기
+  for (let b = 0; b < BINS; b++) el.bins.append(document.createElement("div"));
+  const binEls = [...el.bins.children];
+  binEls.forEach((b) => { b.className = "bin"; });
+
+  const setState = (s) => { el.panel.dataset.state = s; };
 
   // ---------- 모델 목록 ----------
   async function loadModels() {
@@ -72,7 +82,7 @@
     const f = e.dataTransfer.files[0];
     if (f && !busy) setFile(f);
   });
-  // 슬라이드 밖에 떨어뜨려도 브라우저가 파일을 열어 버리지 않게 한다
+  // 시료 칸 밖에 떨어뜨려도 브라우저가 파일을 열어 버리지 않게 한다
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => e.preventDefault());
 
@@ -124,40 +134,43 @@
 
   // ---------- 결과 초기화 ----------
   function clearResult() {
-    frames = []; total = 0;
-    el.result.hidden = true;
+    frames = []; total = 0; cams = [];
+    binEls.forEach((b) => b.replaceChildren());
     el.result.classList.remove("reveal");
-    el.guide.hidden = false;
     el.look.hidden = true;
-    el.ribbonWrap.hidden = true;
-    el.bars.innerHTML = "";
     el.cams.innerHTML = "";
-    el.balance.classList.add("idle");
-    el.needle.style.left = "50%";
-    el.balanceRead.textContent = "기다리는 중";
+    el.scaleRead.textContent = "";
+    moveNeedle(0.5);
+    el.needle.classList.remove("on");
+    hideTip();
+    setState("idle");
   }
   clearResult();
 
   // ---------- 판별 ----------
   el.analyze.addEventListener("click", () => { if (current && !busy) run(); });
 
-  function setBusy(on, text) {
+  function setBusy(on) {
     busy = on;
     el.analyze.classList.toggle("busy", on);
     el.analyze.disabled = on || !current;
-    el.analyzeText.textContent = on ? (text || "판별하는 중") : "판별하기";
-    el.stage.classList.toggle("busy", on);
-    el.chip.hidden = !on;
+    el.analyzeText.textContent = on ? "판별하는 중" : "판별하기";
     el.model.disabled = on;
     el.reset.disabled = on;
+    if (!on) progress(0);
   }
-  const chip = (text) => { el.chip.textContent = text; };
+  // 버튼 진행 막대: 올리기 0~20%, 프레임 판정 20~90%, 판단 근거 90~100%
+  const progress = (k) => { el.analyzeFill.style.width = `${(k * 100).toFixed(1)}%`; };
+  const live = (text) => { el.liveStatus.textContent = text; };
 
   function run() {
     clearResult();
-    setBusy(true, "올리는 중");
-    chip("시료를 올리고 있어요");
-    el.guide.hidden = true;
+    setBusy(true);
+    setState("busy");
+    live("시료를 올리고 있어요");
+    el.liveN.textContent = "0";
+    el.liveTotal.textContent = "–";
+    el.liveLean.textContent = "";
 
     const form = new FormData();
     form.append("file", current);
@@ -177,9 +190,12 @@
       }
     };
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) chip(`시료를 올리고 있어요 ${Math.round((e.loaded / e.total) * 100)}%`);
+      if (!e.lengthComputable) return;
+      const k = e.loaded / e.total;
+      live(`시료를 올리고 있어요 ${Math.round(k * 100)}%`);
+      progress(k * 0.2);
     };
-    xhr.upload.onload = () => { el.analyzeText.textContent = "판별하는 중"; chip("프레임을 읽고 있어요"); };
+    xhr.upload.onload = () => { live("프레임을 읽고 있어요"); progress(0.2); };
     xhr.onprogress = () => { if (xhr.status === 200) consume(); };
     xhr.onload = () => {
       if (xhr.status !== 200) {
@@ -189,7 +205,7 @@
         return;
       }
       consume();
-      if (busy) fail("판별이 중간에 끊겼어요. 다시 시도해 주세요.");
+      if (busy) fail("판별이 중간에 끊겼어요. 다시 판별해 주세요.");
     };
     xhr.onerror = () => fail("서버에 연결하지 못했어요. 터미널에서 python app.py가 켜져 있는지 확인해 주세요.");
     xhr.open("POST", "/api/analyze");
@@ -198,16 +214,17 @@
 
   function fail(msg) {
     setBusy(false);
-    if (!frames.length) { el.guide.hidden = false; }
+    if (frames.length) live("판별이 멈췄어요. 다시 판별해 주세요.");
+    else setState("idle");
     toast(msg);
   }
 
   function handle(ev) {
     switch (ev.type) {
-      case "status": chip(ev.text); break;
+      case "status": live(ev.text); if (/근거/.test(ev.text)) progress(0.92); break;
       case "start": onStart(ev); break;
       case "frame": onFrame(ev); break;
-      case "cam": onCam(ev); break;
+      case "cam": cams = ev.items; break;
       case "done": onDone(ev); break;
       case "error": fail(ev.text); break;
     }
@@ -215,84 +232,94 @@
 
   function onStart(ev) {
     total = ev.n;
-    el.balance.classList.remove("idle");
-    el.balanceRead.textContent = "재는 중";
-    el.ribbonWrap.hidden = total < 2;
-    el.ribbonCount.textContent = `0 / ${total}장`;
-    chip(`프레임 0 / ${total}`);
+    el.liveTotal.textContent = String(total);
+    live(total > 1 ? "프레임마다 판정하고 있어요" : "사진을 판정하고 있어요");
+    sizeGrains();
+  }
+
+  // 모든 프레임이 한 칸에 몰려도 PLOT_MAX 높이 안에 들어가도록 알갱이 크기를 고른다
+  function sizeGrains() {
+    const gap = 2;
+    const w = binEls[0].clientWidth - 6;
+    let g = 4;
+    for (const size of [12, 10, 9, 8, 7, 6, 5]) {
+      const perRow = Math.max(1, Math.floor((w + gap) / (size + gap)));
+      if (Math.ceil(total / perRow) * (size + gap) <= PLOT_MAX) { g = size; break; }
+    }
+    el.bins.style.setProperty("--g", `${g}px`);
   }
 
   function onFrame(ev) {
     frames.push(ev);
     const n = frames.length;
-    chip(total > 1 ? `프레임 ${n} / ${total}` : "사진을 판정하고 있어요");
+    el.liveN.textContent = String(n);
     // 미리보기를 못 띄운 형식이면 첫 프레임을 대신 보여준다
     if (n === 1 && !el.fallback.hidden) {
       el.fallback.hidden = true; el.img.hidden = false; el.img.src = ev.thumb;
     }
     const mean = frames.reduce((s, f) => s + f.sugar, 0) / n;
     moveNeedle(mean);
-    el.balanceRead.textContent = `설탕 확률 평균 ${pct(mean)}`;
-    if (total > 1) addBar(ev);
+    el.needle.classList.add("on");
+    el.scaleRead.textContent = `평균 설탕 확률 ${pct(mean)}`;
+    el.liveLean.textContent = mean >= 0.5 ? `지금까지 설탕 쪽 ${pct(mean)}` : `지금까지 소금 쪽 ${pct(1 - mean)}`;
+    progress(0.2 + 0.7 * (n / Math.max(1, total)));
+    addGrain(ev, n - 1);
   }
 
-  function addBar(f) {
-    const bar = document.createElement("div");
-    const side = f.sugar >= 0.5 ? "sugar" : "salt";
-    bar.className = `bar ${side}`;
-    const strength = Math.max(0.04, Math.abs(f.sugar - 0.5) * 2);
-    const fill = document.createElement("i");
-    fill.style.height = `${(strength * 50).toFixed(1)}%`;
-    bar.append(fill);
-    bar.dataset.i = String(frames.length - 1);
-    bar.addEventListener("mouseenter", () => showTip(bar, f));
-    bar.addEventListener("mouseleave", hideTip);
-    el.bars.append(bar);
-    el.ribbonCount.textContent = `${frames.length} / ${total}장`;
-    el.t1.textContent = `${f.t.toFixed(1)}초`;
-    if (frames.length === 1) el.t0.textContent = `${f.t.toFixed(1)}초`;
+  function addGrain(f, i) {
+    const bin = Math.min(BINS - 1, Math.floor(f.sugar * BINS));
+    const base = f.sugar >= 0.5 ? "var(--sugar)" : "var(--salt)";
+    const strength = Math.abs(f.sugar - 0.5) * 2;   // 0 = 반반, 1 = 확신
+    const g = document.createElement("span");
+    g.className = "grain";
+    g.style.background = `color-mix(in srgb, ${base} ${Math.round(35 + 65 * strength)}%, var(--mid))`;
+    g.dataset.i = String(i);
+    g.addEventListener("mouseenter", () => showTip(g, f));
+    g.addEventListener("mouseleave", hideTip);
+    binEls[bin].append(g);
   }
 
-  function showTip(bar, f) {
-    const host = el.tipPop.parentElement.getBoundingClientRect();
-    const b = bar.getBoundingClientRect();
+  function showTip(g, f) {
+    const host = el.plot.getBoundingClientRect();
+    const r = g.getBoundingClientRect();
     const side = f.sugar >= 0.5 ? "sugar" : "salt";
     const p = side === "sugar" ? f.sugar : 1 - f.sugar;
     el.tipPop.innerHTML = "";
     const im = new Image(); im.src = f.thumb; im.alt = "";
     const tx = document.createElement("span");
-    tx.textContent = `${f.t.toFixed(1)}초 · ${KO[side]} ${pct(p)}`;
+    tx.textContent = total > 1 ? `${f.t.toFixed(1)}초, ${KO[side]} ${pct(p)}` : `${KO[side]} ${pct(p)}`;
     el.tipPop.append(im, tx);
-    el.tipPop.style.left = `${b.left - host.left + b.width / 2}px`;
+    // 팝업이 저울 밖으로 나가지 않게 가로 위치를 묶는다
+    const x = Math.min(host.width - 56, Math.max(56, r.left - host.left + r.width / 2));
+    el.tipPop.style.left = `${x}px`;
+    el.tipPop.style.top = `${r.top - host.top - 8}px`;
     el.tipPop.hidden = false;
   }
   function hideTip() { el.tipPop.hidden = true; }
 
   function moveNeedle(p) {
     el.needle.style.left = `${(p * 100).toFixed(2)}%`;
+    el.needle.classList.toggle("edge-l", p < 0.06);
+    el.needle.classList.toggle("edge-r", p > 0.94);
   }
-
-  let cams = [];
-  function onCam(ev) { cams = ev.items; }
 
   function onDone(ev) {
     setBusy(false);
-    moveNeedle(ev.sugar);
     const side = ev.label;
-    const lean = side === "sugar" ? ev.sugar : 1 - ev.sugar;
-    el.balanceRead.textContent = `${KO[side]} 쪽 ${pct(lean)}`;
+    moveNeedle(ev.sugar);
+    el.scaleRead.textContent = `평균 설탕 확률 ${pct(ev.sugar)}`;
 
-    el.verdict.className = `verdict ${ev.unsure ? "unsure" : side}`;
-    el.vIcon.src = ev.unsure ? "/icons/unsure.svg" : `/icons/${side}.svg`;
-    el.vIcon.alt = ev.unsure ? "판단 보류" : KO[side];
-    el.vWord.textContent = ev.unsure ? "판단하기 어려워요" : KO[side];
+    el.vWord.textContent = ev.unsure ? "판단 보류" : KO[side];
+    el.vN.textContent = ev.n > 1 ? `${ev.n}장` : "사진 1장";
+    el.vDropWrap.hidden = !ev.dropped;
+    el.vDrop.textContent = `${ev.dropped}장`;
     el.vTip.hidden = !ev.unsure;
-    let detail = ev.n > 1 ? `프레임 ${ev.n}장 분석` : "사진 1장 분석";
-    if (ev.dropped) detail += ` · 흐린 프레임 ${ev.dropped}장 제외`;
-    if (ev.unsure) detail = `${KO[side]} 쪽으로 조금 기울었어요 · ${detail}`;
-    el.vDetail.textContent = detail;
-    el.guide.hidden = true;
-    el.result.hidden = false;
+    el.vTip.textContent = ev.unsure
+      ? `${KO[side]} 쪽으로 조금 기울었지만 확신이 낮아요. 초점을 맞춰 더 가까이, 천천히 다시 찍어 보세요.`
+      : "";
+
+    setState(ev.unsure ? "unsure" : side);
+    el.result.classList.remove("reveal");
     void el.result.offsetWidth; // 애니메이션을 처음부터 다시 재생
     el.result.classList.add("reveal");
     countUp(el.vConf, Math.round(ev.conf * 100));
@@ -302,20 +329,18 @@
 
   function renderLook(ev) {
     if (!cams.length) return;
-    const ko = KO[ev.label];
     el.lookDesc.innerHTML = "";
     el.lookDesc.append(
-      "모델이 ", Object.assign(document.createElement("b"), { textContent: ko }),
-      "(이)라고 판단할 때 크게 영향을 준 위치예요. 결정 위가 밝으면 결정 모양을 보고 판단한 것이고, 배경이 밝으면 엉뚱한 단서를 본 거예요.",
+      "모델이 ", Object.assign(document.createElement("b"), { textContent: KO[ev.label] }),
+      "(이)라고 판단할 때 크게 본 자리예요. 결정 위가 밝으면 결정 모양을 보고 판단한 것이고, 배경이 밝으면 엉뚱한 단서를 본 거예요.",
     );
     el.cams.innerHTML = "";
-    cams.forEach((c, k) => {
+    cams.forEach((c) => {
       const f = frames[c.i];
       const side = f && f.sugar >= 0.5 ? "sugar" : "salt";
       const p = f ? (side === "sugar" ? f.sugar : 1 - f.sugar) : 0;
       const fig = document.createElement("figure");
       fig.className = "cam";
-      fig.style.animationDelay = `${k * 60}ms`;
       fig.innerHTML = `<div class="cam-img"><img class="vw" alt=""><img class="ov" alt=""></div>
         <figcaption><span></span><span class="${side}"></span></figcaption>`;
       const [vw, ov] = fig.querySelectorAll("img");
@@ -324,7 +349,7 @@
       const [t, s] = fig.querySelectorAll("figcaption span");
       t.textContent = ev.n > 1 ? `${c.t.toFixed(1)}초` : "사진";
       s.textContent = `${KO[side]} ${pct(p)}`;
-      // 띠의 막대와 서로 연결: 그림에 올리면 해당 막대가 강조된다
+      // 저울의 알갱이와 서로 연결: 그림에 올리면 해당 알갱이가 표시된다
       fig.addEventListener("mouseenter", () => highlight(c.i, true));
       fig.addEventListener("mouseleave", () => highlight(c.i, false));
       el.cams.append(fig);
@@ -334,8 +359,8 @@
   }
 
   function highlight(i, on) {
-    const bar = el.bars.querySelector(`.bar[data-i="${i}"]`);
-    if (bar) bar.classList.toggle("hot", on);
+    const g = el.bins.querySelector(`.grain[data-i="${i}"]`);
+    if (g) g.classList.toggle("hot", on);
   }
 
   // 원본 / 판단 근거 전환
@@ -354,8 +379,7 @@
     const dur = 700;
     const step = (now) => {
       const k = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - k, 3);
-      node.textContent = String(Math.round(to * eased));
+      node.textContent = String(Math.round(to * (1 - Math.pow(1 - k, 3))));
       if (k < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);

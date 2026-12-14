@@ -4,50 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>맛보지 않고 구별하는 AI</title>
-<link rel="icon" href="/icons/logo.svg" type="image/svg+xml">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='11' width='16' height='16' rx='3' fill='%230F7A83'/%3E%3Crect x='14' y='4' width='15' height='15' rx='3' fill='%23C8336A' transform='rotate(12 21.5 11.5)'/%3E%3C/svg%3E">
 <!-- 인터넷이 없으면 맥 기본 한글 글꼴(Apple SD Gothic Neo)로 자연스럽게 바뀐다 -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <img src="/icons/logo.svg" alt="" class="brand-logo">
-    <div>
-      <div class="brand-name">맛보지 않고 구별하는 AI</div>
-      <div class="brand-sub">접사로 찍은 하얀 결정이 설탕인지 소금인지 판정합니다</div>
-    </div>
+    <span class="mark" aria-hidden="true"><i class="salt"></i><i class="sugar"></i></span>
+    <h1>맛보지 않고 구별하는 AI</h1>
+    <span class="brand-sub">접사로 찍은 하얀 결정이 설탕인지 소금인지 가려냅니다</span>
   </div>
   <label class="model">
-    <span class="model-label">모델</span>
+    <span>모델</span>
     <select id="model" aria-label="사용할 모델"></select>
   </label>
 </header>
 
 <main class="board">
-  <!-- 01 시료: 어두운 현미경 슬라이드 -->
-  <section class="slide-panel" aria-labelledby="sample-h">
-    <div class="eyebrow on-dark"><span class="step">01</span><span id="sample-h">시료</span></div>
-
+  <!-- 시료: 왼쪽에 고정 -->
+  <section class="sample" aria-label="시료">
     <div class="stage" id="stage" tabindex="0" role="button" aria-label="영상이나 사진 파일 선택">
       <div class="drop" id="drop">
-        <div class="drop-crystals" aria-hidden="true">
-          <img src="/icons/salt.svg" alt="" class="c c-salt">
-          <img src="/icons/sugar.svg" alt="" class="c c-sugar">
-        </div>
-        <p class="drop-title">접사 영상이나 사진을 끌어다 놓으세요</p>
-        <p class="drop-sub">또는 눌러서 파일 고르기 · MOV, MP4, JPG, PNG, HEIC</p>
+        <p class="drop-title">영상이나 사진을 여기에 놓으세요</p>
+        <p class="drop-sub">눌러서 고를 수도 있어요. MOV, MP4, JPG, PNG, HEIC</p>
       </div>
       <div class="preview" id="preview" hidden>
         <video id="pv-video" muted loop playsinline hidden></video>
         <img id="pv-img" alt="올린 사진" hidden>
-        <p class="pv-fallback" id="pv-fallback" hidden>이 형식은 미리보기를 지원하지 않아요<br>판별은 그대로 할 수 있어요</p>
+        <p class="pv-fallback" id="pv-fallback" hidden>이 형식은 미리보기를 지원하지 않아요.<br>판별은 그대로 할 수 있어요.</p>
       </div>
-      <!-- 현미경 뷰파인더 모서리와 분석 중 훑는 선 -->
-      <span class="corner tl"></span><span class="corner tr"></span>
-      <span class="corner bl"></span><span class="corner br"></span>
-      <div class="scan" id="scan" aria-hidden="true"></div>
-      <div class="stage-chip" id="stage-chip" hidden></div>
       <input type="file" id="file" accept="video/*,image/*,.mov,.heic,.heif" hidden>
     </div>
 
@@ -57,89 +46,82 @@
     </div>
 
     <button class="analyze" id="analyze" type="button" disabled>
-      <img src="/icons/scan.svg" alt="" class="analyze-ic">
-      <span id="analyze-text">판별하기</span>
+      <span class="analyze-fill" id="analyze-fill"></span>
+      <span class="analyze-text" id="analyze-text">판별하기</span>
     </button>
 
-    <ul class="tips">
-      <li><img src="/icons/focus.svg" alt=""><span><b>초점 고정</b> 결정 모서리가 보일 만큼 가까이, 화면을 길게 눌러 고정해요</span></li>
-      <li><img src="/icons/move.svg" alt=""><span><b>천천히 움직이기</b> 흐린 프레임은 자동으로 빠져요</span></li>
-      <li><img src="/icons/frame.svg" alt=""><span><b>결정으로 가득 채우기</b> 포장지나 숟가락이 같이 찍히지 않게 해요</span></li>
-    </ul>
+    <div class="tips">
+      <p class="tips-title">잘 나오게 찍으려면</p>
+      <ul>
+        <li>결정 모서리가 보일 만큼 가까이 대고, 화면을 길게 눌러 초점을 고정해요</li>
+        <li>천천히 움직여요. 흐린 프레임은 자동으로 빠져요</li>
+        <li>포장지나 숟가락이 같이 찍히지 않게 해요</li>
+      </ul>
+    </div>
   </section>
 
-  <!-- 02 판정 -->
-  <section class="verdict-panel" aria-labelledby="verdict-h" aria-live="polite">
-    <div class="eyebrow"><span class="step">02</span><span id="verdict-h">판정</span></div>
-
-    <div class="guide" id="guide">
-      <ol class="guide-steps">
-        <li><span class="g-num">1</span><div><b>가루를 얇게 펴기</b><p>종이, 접시, 책상 어디든 괜찮아요. 화면이 결정으로 가득 차게 펴 주세요</p></div></li>
-        <li><span class="g-num">2</span><div><b>가까이에서 10초 정도 천천히 촬영</b><p>사진 한 장도 되지만, 영상이면 여러 프레임을 모아 더 정확해요</p></div></li>
-        <li><span class="g-num">3</span><div><b>올리고 판별하기</b><p>프레임마다 판정한 뒤 평균을 내서 최종 결과와 판단 근거를 보여줘요</p></div></li>
-      </ol>
-    </div>
-
-    <div class="result" id="result" hidden>
-      <div class="verdict" id="verdict">
-        <img class="v-icon" id="v-icon" alt="">
-        <div class="v-text">
-          <div class="v-word" id="v-word"></div>
-          <div class="v-meta">
-            <span class="v-conf"><span id="v-conf">0</span>%</span>
-            <span class="v-conf-label">확신도</span>
-            <span class="v-detail" id="v-detail"></span>
-          </div>
-          <p class="v-tip" id="v-tip" hidden>초점이 맞도록 더 가까이, 천천히 다시 찍어 보세요</p>
-        </div>
+  <!-- 판정 -->
+  <section class="verdict-panel" id="verdict-panel" data-state="idle" aria-label="판정" aria-live="polite">
+    <div class="slab">
+      <div class="guide">
+        <p class="guide-lead">하얀 가루를 가까이 찍어 올리면, 프레임마다 설탕인지 소금인지 판정해서 알려드려요.</p>
+        <ol class="steps">
+          <li><b>얇게 펴기</b>종이나 접시 위에, 화면이 결정으로 가득 차도록 펴 주세요</li>
+          <li><b>10초쯤 천천히 찍기</b>사진 한 장도 되지만 영상이면 더 정확해요</li>
+          <li><b>올리고 판별하기</b>왼쪽에 파일을 놓고 판별하기를 눌러 주세요</li>
+        </ol>
       </div>
-    </div>
 
-    <!-- 결정 저울: 프레임이 들어올 때마다 바늘이 평균 설탕 확률로 움직인다 -->
-    <div class="balance" id="balance">
-      <div class="balance-head">
-        <span class="balance-title">결정 저울</span>
-        <span class="balance-read" id="balance-read">기다리는 중</span>
+      <div class="live">
+        <p class="live-status" id="live-status">시료를 올리고 있어요</p>
+        <p class="live-count"><span id="live-n">0</span><span class="live-of"> / <span id="live-total">–</span> 프레임</span></p>
+        <p class="live-lean" id="live-lean"></p>
       </div>
-      <div class="track">
-        <div class="track-salt"></div><div class="track-sugar"></div>
-        <span class="tick" style="left:25%"></span><span class="tick mid" style="left:50%"></span><span class="tick" style="left:75%"></span>
-        <div class="needle" id="needle"><span class="needle-knob"></span></div>
-      </div>
-      <div class="balance-ends">
-        <span class="end salt"><img src="/icons/salt.svg" alt="">소금</span>
-        <span class="end-mid">50%</span>
-        <span class="end sugar">설탕<img src="/icons/sugar.svg" alt=""></span>
+
+      <div class="result" id="result">
+        <p class="v-word" id="v-word"></p>
+        <dl class="v-facts">
+          <div><dt>확신도</dt><dd><span id="v-conf">0</span>%</dd></div>
+          <div><dt>분석한 프레임</dt><dd id="v-n"></dd></div>
+          <div id="v-drop-wrap"><dt>흐려서 뺀 프레임</dt><dd id="v-drop"></dd></div>
+        </dl>
+        <p class="v-tip" id="v-tip" hidden></p>
       </div>
     </div>
 
-    <!-- 판정 띠: 프레임 하나가 막대 하나. 위로 갈수록 설탕, 아래로 갈수록 소금 -->
-    <div class="ribbon-wrap" id="ribbon-wrap" hidden>
-      <div class="ribbon-head">
-        <span class="ribbon-title">프레임별 판정</span>
-        <span class="ribbon-count" id="ribbon-count"></span>
+    <!-- 결정 저울: 프레임 하나가 알갱이 하나. 그 프레임의 설탕 확률 자리에 떨어진다 -->
+    <div class="scale">
+      <div class="scale-head">
+        <h2 class="scale-title">프레임별 판정</h2>
+        <span class="scale-read" id="scale-read"></span>
       </div>
-      <div class="ribbon">
-        <span class="axis up">설탕</span><span class="axis down">소금</span>
-        <div class="bars" id="bars"></div>
+      <p class="scale-note">알갱이 하나가 프레임 하나예요. 왼쪽에 쌓일수록 소금, 오른쪽에 쌓일수록 설탕으로 본 거예요.</p>
+      <div class="plot" id="plot">
+        <div class="bins" id="bins"></div>
+        <p class="plot-empty">판별을 시작하면 여기에 프레임이 하나씩 쌓여요</p>
         <div class="tip-pop" id="tip-pop" hidden></div>
       </div>
-      <div class="ribbon-time"><span id="t0">0초</span><span id="t1"></span></div>
+      <div class="axis">
+        <div class="needle" id="needle"><span class="needle-label">평균</span></div>
+      </div>
+      <div class="axis-labels">
+        <span class="salt">소금</span><span class="mid">50%</span><span class="sugar">설탕</span>
+      </div>
     </div>
   </section>
 
-  <!-- 03 들여다보기: 판단 근거 -->
-  <section class="look-panel" id="look" hidden aria-labelledby="look-h">
+  <!-- 판단 근거 -->
+  <section class="look" id="look" hidden aria-labelledby="look-h">
     <div class="look-head">
-      <div class="eyebrow"><span class="step">03</span><span id="look-h">들여다보기</span></div>
+      <h2 id="look-h">판단 근거</h2>
       <div class="seg" role="tablist" aria-label="이미지 보기 방식">
-        <button role="tab" aria-selected="true" data-mode="view">원본</button>
-        <button role="tab" aria-selected="false" data-mode="cam">판단 근거</button>
+        <button role="tab" aria-selected="false" data-mode="view">원본</button>
+        <button role="tab" aria-selected="true" data-mode="cam">판단 근거</button>
       </div>
     </div>
     <p class="look-desc" id="look-desc"></p>
     <div class="cams" id="cams"></div>
-    <div class="legend" id="legend">
+    <div class="legend">
       <span>영향 낮음</span><span class="legend-bar"></span><span>영향 높음</span>
     </div>
   </section>
