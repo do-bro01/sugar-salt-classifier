@@ -144,7 +144,7 @@ python compare_runs.py                                        # 비교표
 python app.py        # 브라우저에서 http://127.0.0.1:7860 이 열립니다
 ```
 - 영상이나 사진을 끌어다 놓고 **판별하기**를 누르면, 프레임마다 판정한 결과가 알갱이로 저울에 실시간으로 쌓이고, 평균 바늘이 평균 설탕 확률로 움직입니다.
-- 데모용 최종 모델은 `runs/<실험>/best.pth` 를 `weights/` 에 복사하면 목록 맨 위에 표시됩니다. (현재 `weights/resnet18_finetune.pth`)
+- 데모용 최종 모델은 `runs/<실험>/best.pth` 를 `weights/` 에 복사하면 목록 맨 위에 표시됩니다. (현재 `weights/mobilenet_v3_finetune.pth`)
 
 ### 5.5 Grad-CAM (판단 근거)
 모델이 결정 모양을 보고 판단하는지, 배경 같은 엉뚱한 단서를 보는지 확인합니다.
